@@ -17,10 +17,10 @@ type Entry = {
   smellScore: number
   confidence: number
   notableScents: {
-    coffee: number
-    perfume: number
-    soap: number
-    food: number
+    coffee: number | null
+    perfume: number | null
+    soap: number | null
+    food: number | null
   }
   tags: {
     exercised: YesNo
@@ -50,8 +50,8 @@ const HAIFA_FALLBACK = {
 
 const smellScale = [
   { value: 1, short: 'Nothing', description: 'Absolutely nothing.' },
-  { value: 2, short: 'Bare hint', description: 'Only the faintest hint, and mostly when I really sniff for it.' },
-  { value: 3, short: 'Weak with effort', description: 'A bit more than a hint, but still mainly there when I actively sniff.' },
+  { value: 2, short: 'Hint only when equalizing', description: 'Only the faintest hint, and only when I equalize or pump my nose.' },
+  { value: 3, short: 'A bit more when equalizing', description: 'A bit more than a hint, but still only when I equalize or pump my nose.' },
   { value: 4, short: 'Close-up only', description: 'I can notice smells close up or while eating, but not much beyond that.' },
   { value: 5, short: 'Pretty good while eating', description: 'Food smells come through fairly well while eating, but the room still feels muted.' },
   { value: 6, short: 'Some ambient smell', description: 'I can pick up some smells around me without trying, though not fully.' },
@@ -87,10 +87,10 @@ function createEmptyEntry(date = today): Entry {
     smellScore: 4,
     confidence: 5,
     notableScents: {
-      coffee: 4,
-      perfume: 4,
-      soap: 4,
-      food: 4,
+      coffee: null,
+      perfume: null,
+      soap: null,
+      food: null,
     },
     tags: {
       exercised: 'no',
@@ -431,38 +431,6 @@ export default function App() {
           </div>
 
           <div className="panel-subsection">
-            <div className="panel-header compact">
-              <div>
-                <p className="section-label">Specific scents</p>
-                <h3>Quick smell tests</h3>
-              </div>
-            </div>
-            <div className="field-grid sliders">
-              {Object.entries(entry.notableScents).map(([key, value]) => (
-                <label key={key}>
-                  <span>{key.charAt(0).toUpperCase() + key.slice(1)}</span>
-                  <b>{value}/7</b>
-                  <input
-                    type="range"
-                    min="1"
-                    max={String(smellScale.length)}
-                    value={value}
-                    onChange={(e) =>
-                      setEntry((current) => ({
-                        ...current,
-                        notableScents: {
-                          ...current.notableScents,
-                          [key]: Number(e.target.value),
-                        },
-                      }))
-                    }
-                  />
-                </label>
-              ))}
-            </div>
-          </div>
-
-          <div className="panel-subsection">
             <p className="section-label">Day context</p>
             <h3>What was today like?</h3>
             <div className="pill-grid">
@@ -546,6 +514,54 @@ export default function App() {
               onChange={(e) => updateEntry('notes', e.target.value)}
             />
           </label>
+
+
+          <div className="panel-subsection">
+            <div className="panel-header compact">
+              <div>
+                <p className="section-label">Specific scents</p>
+                <h3>Quick smell tests</h3>
+              </div>
+            </div>
+            <div className="field-grid sliders">
+              {Object.entries(entry.notableScents).map(([key, value]) => (
+                <label key={key}>
+                  <span>{key.charAt(0).toUpperCase() + key.slice(1)}</span>
+                  <b>{value == null ? 'Optional' : `${value}/7`}</b>
+                  <input
+                    type="range"
+                    min="1"
+                    max={String(smellScale.length)}
+                    value={value ?? 1}
+                    onChange={(e) =>
+                      setEntry((current) => ({
+                        ...current,
+                        notableScents: {
+                          ...current.notableScents,
+                          [key]: Number(e.target.value),
+                        },
+                      }))
+                    }
+                  />
+                  <button
+                    type="button"
+                    className={value == null ? 'pill active' : 'pill'}
+                    onClick={() =>
+                      setEntry((current) => ({
+                        ...current,
+                        notableScents: {
+                          ...current.notableScents,
+                          [key]: null,
+                        },
+                      }))
+                    }
+                  >
+                    Leave blank
+                  </button>
+                </label>
+              ))}
+            </div>
+          </div>
 
           {status ? <p className="status-line">{status}</p> : null}
         </section>
