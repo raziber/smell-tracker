@@ -35,8 +35,7 @@ type Entry = {
   weather: WeatherSnapshot | null
 }
 
-const STORAGE_KEY = 'smell-tracker.entries.v1'
-const SETTINGS_KEY = 'smell-tracker.settings.v1'
+const API_BASE = window.location.origin
 
 const today = new Date().toISOString().slice(0, 10)
 
@@ -88,35 +87,6 @@ function createEmptyEntry(date = today): Entry {
   }
 }
 
-function readEntries(): Entry[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return []
-    const parsed = JSON.parse(raw) as Entry[]
-    return Array.isArray(parsed) ? parsed.sort((a, b) => b.date.localeCompare(a.date)) : []
-  } catch {
-    return []
-  }
-}
-
-function readSettings(): { cityLabel: string } {
-  try {
-    const raw = localStorage.getItem(SETTINGS_KEY)
-    if (!raw) return { cityLabel: '' }
-    return { cityLabel: JSON.parse(raw).cityLabel ?? '' }
-  } catch {
-    return { cityLabel: '' }
-  }
-}
-
-function saveSettings(settings: { cityLabel: string }) {
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings))
-}
-
-function saveEntries(entries: Entry[]) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(entries))
-}
-
 function weatherLabel(code: number | null | undefined) {
   if (code == null) return 'Unknown'
   return weatherCodeLabels[code] ?? 'Unknown'
@@ -137,13 +107,28 @@ export default function App() {
   const [entry, setEntry] = useState<Entry>(createEmptyEntry())
   const [status, setStatus] = useState('')
   const [weatherLoading, setWeatherLoading] = useState(false)
-  const [settings, setSettings] = useState(readSettings())
+  const [settings, setSettings] = useState({ cityLabel: '' })
 
   useEffect(() => {
-    const saved = readEntries()
-    setEntries(saved)
-    const todaysEntry = saved.find((item) => item.date === today)
-    setEntry(todaysEntry ?? createEmptyEntry())
+    async function loadInitialData() {
+      try {
+        const [entriesRes, settingsRes] = await Promise.all([
+          fetch(`${API_BASE}/api/entries`),
+          fetch(`${API_BASE}/api/settings`),
+        ])
+        const saved = (await entriesRes.json()) as Entry[]
+        const loadedSettings = (await settingsRes.json()) as { cityLabel: string }
+        const sorted = Array.isArray(saved) ? saved.sort((a, b) => b.date.localeCompare(a.date)) : []
+        setEntries(sorted)
+        setSettings({ cityLabel: loadedSettings.cityLabel ?? '' })
+        const todaysEntry = sorted.find((item) => item.date === today)
+        setEntry(todaysEntry ?? createEmptyEntry())
+      } catch {
+        setStatus('Could not reach the Pi storage API.')
+      }
+    }
+
+    loadInitialData()
   }, [])
 
   const sortedHistory = useMemo(() => [...entries].sort((a, b) => a.date.localeCompare(b.date)), [entries])
@@ -215,13 +200,21 @@ export default function App() {
     setEntry((current) => ({ ...current, [key]: value }))
   }
 
-  function saveToday() {
+  async function saveToday() {
     const nextEntries = [entry, ...entries.filter((item) => item.date !== entry.date)].sort((a, b) =>
       b.date.localeCompare(a.date),
     )
     setEntries(nextEntries)
-    saveEntries(nextEntries)
-    setStatus('Saved locally on this device.')
+    try {
+      await fetch(`${API_BASE}/api/entries`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(nextEntries),
+      })
+      setStatus('Saved on the Raspberry Pi.')
+    } catch {
+      setStatus('Could not save to the Raspberry Pi.')
+    }
   }
 
   function exportData() {
@@ -438,10 +431,16 @@ export default function App() {
                 type="text"
                 placeholder="e.g. Tel Aviv"
                 value={settings.cityLabel}
-                onChange={(e) => {
+                onChange={async (e) => {
                   const next = { cityLabel: e.target.value }
                   setSettings(next)
-                  saveSettings(next)
+                  try {
+                    await fetch(`${API_BASE}/api/settings`, {
+                      method: 'PUT',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify(next),
+                    })
+                  } catch {}
                 }}
               />
             </label>
