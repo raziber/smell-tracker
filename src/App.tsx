@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import './App.css'
 
-type YesNo = 'yes' | 'no' | 'unsure'
+type YesNo = 'yes' | 'no'
 
 type WeatherSnapshot = {
   temperature: number | null
@@ -24,20 +24,39 @@ type Entry = {
   }
   tags: {
     exercised: YesNo
-    worked: YesNo
     studied: YesNo
     congested: YesNo
+    nasalSteroids: YesNo
   }
   sleepHours: number
-  stress: number
-  energy: number
   notes: string
   weather: WeatherSnapshot | null
 }
 
-const API_BASE = window.location.origin
+type AppSettings = {
+  cityLabel: string
+}
 
+const API_BASE = window.location.origin
+const STORAGE_KEY = 'smell-tracker.entries.v2'
+const SETTINGS_KEY = 'smell-tracker.settings.v2'
 const today = new Date().toISOString().slice(0, 10)
+
+const HAIFA_FALLBACK = {
+  latitude: 32.794,
+  longitude: 35.021,
+  cityLabel: "Neve Sha'anan, Haifa",
+}
+
+const smellScale = [
+  { value: 1, short: 'Nothing', description: 'Absolutely nothing.' },
+  { value: 2, short: 'Bare hint', description: 'Only the faintest hint, and mostly when I really sniff for it.' },
+  { value: 3, short: 'Weak with effort', description: 'A bit more than a hint, but still mainly there when I actively sniff.' },
+  { value: 4, short: 'Close-up only', description: 'I can notice smells close up or while eating, but not much beyond that.' },
+  { value: 5, short: 'Pretty good while eating', description: 'Food smells come through fairly well while eating, but the room still feels muted.' },
+  { value: 6, short: 'Some ambient smell', description: 'I can pick up some smells around me without trying, though not fully.' },
+  { value: 7, short: 'Full smell', description: 'My sense of smell feels basically full and natural.' },
+] as const
 
 const weatherCodeLabels: Record<number, string> = {
   0: 'Clear',
@@ -65,23 +84,21 @@ function createEmptyEntry(date = today): Entry {
   return {
     id: date,
     date,
-    smellScore: 5,
+    smellScore: 4,
     confidence: 5,
     notableScents: {
-      coffee: 5,
-      perfume: 5,
-      soap: 5,
-      food: 5,
+      coffee: 4,
+      perfume: 4,
+      soap: 4,
+      food: 4,
     },
     tags: {
-      exercised: 'unsure',
-      worked: 'unsure',
-      studied: 'unsure',
-      congested: 'unsure',
+      exercised: 'no',
+      studied: 'no',
+      congested: 'no',
+      nasalSteroids: 'no',
     },
     sleepHours: 8,
-    stress: 5,
-    energy: 5,
     notes: '',
     weather: null,
   }
@@ -102,12 +119,48 @@ function linePath(points: Array<{ x: number; y: number }>) {
   return points.map((point, index) => `${index === 0 ? 'M' : 'L'} ${point.x} ${point.y}`).join(' ')
 }
 
+function getSmellLevel(value: number) {
+  return smellScale.find((level) => level.value === value) ?? smellScale[0]
+}
+
+function sortEntries(items: Entry[]) {
+  return [...items].sort((a, b) => b.date.localeCompare(a.date))
+}
+
+function readLocalEntries() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as Entry[]
+    return Array.isArray(parsed) ? sortEntries(parsed) : []
+  } catch {
+    return []
+  }
+}
+
+function saveLocalEntries(entries: Entry[]) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(entries))
+}
+
+function readLocalSettings(): AppSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY)
+    if (!raw) return { cityLabel: HAIFA_FALLBACK.cityLabel }
+    const parsed = JSON.parse(raw)
+    return { cityLabel: parsed.cityLabel || HAIFA_FALLBACK.cityLabel }
+  } catch {
+    return { cityLabel: HAIFA_FALLBACK.cityLabel }
+  }
+}
+
 export default function App() {
   const [entries, setEntries] = useState<Entry[]>([])
   const [entry, setEntry] = useState<Entry>(createEmptyEntry())
   const [status, setStatus] = useState('')
   const [weatherLoading, setWeatherLoading] = useState(false)
-  const [settings, setSettings] = useState({ cityLabel: '' })
+  const [settings, setSettings] = useState<AppSettings>({ cityLabel: HAIFA_FALLBACK.cityLabel })
+  const [storageMode, setStorageMode] = useState<'pi' | 'browser'>('browser')
+  const autoWeatherDateRef = useRef<string | null>(null)
 
   useEffect(() => {
     async function loadInitialData() {
@@ -116,15 +169,25 @@ export default function App() {
           fetch(`${API_BASE}/api/entries`),
           fetch(`${API_BASE}/api/settings`),
         ])
+        if (!entriesRes.ok || !settingsRes.ok) throw new Error('Storage API unavailable')
         const saved = (await entriesRes.json()) as Entry[]
-        const loadedSettings = (await settingsRes.json()) as { cityLabel: string }
-        const sorted = Array.isArray(saved) ? saved.sort((a, b) => b.date.localeCompare(a.date)) : []
+        const loadedSettings = (await settingsRes.json()) as AppSettings
+        const sorted = Array.isArray(saved) ? sortEntries(saved) : []
+        const nextSettings = { cityLabel: loadedSettings.cityLabel || HAIFA_FALLBACK.cityLabel }
         setEntries(sorted)
-        setSettings({ cityLabel: loadedSettings.cityLabel ?? '' })
+        setSettings(nextSettings)
+        setStorageMode('pi')
         const todaysEntry = sorted.find((item) => item.date === today)
         setEntry(todaysEntry ?? createEmptyEntry())
       } catch {
-        setStatus('Could not reach the Pi storage API.')
+        const localEntries = readLocalEntries()
+        const localSettings = readLocalSettings()
+        setEntries(localEntries)
+        setSettings(localSettings)
+        setStorageMode('browser')
+        const todaysEntry = localEntries.find((item) => item.date === today)
+        setEntry(todaysEntry ?? createEmptyEntry())
+        setStatus('Using browser storage here. Pi storage is only available on the Pi-hosted version.')
       }
     }
 
@@ -137,7 +200,7 @@ export default function App() {
     const recent = sortedHistory.slice(-7)
     const smellAvg = average(recent.map((item) => item.smellScore))
     const confidenceAvg = average(recent.map((item) => item.confidence))
-    const lowDays = recent.filter((item) => item.smellScore <= 3).length
+    const lowDays = recent.filter((item) => item.smellScore <= 2).length
     return {
       totalDays: entries.length,
       smellAvg,
@@ -151,69 +214,96 @@ export default function App() {
     if (!recent.length) return [] as Array<{ x: number; y: number; label: string; value: number }>
     return recent.map((item, index) => ({
       x: (index / Math.max(recent.length - 1, 1)) * 100,
-      y: 100 - ((item.smellScore - 1) / 9) * 100,
+      y: 100 - ((item.smellScore - 1) / (smellScale.length - 1)) * 100,
       label: item.date.slice(5),
       value: item.smellScore,
     }))
   }, [sortedHistory])
 
-  async function fetchWeather() {
-    if (!navigator.geolocation) {
-      setStatus('Geolocation is not available on this device.')
-      return
+  async function loadWeatherForCoords(latitude: number, longitude: number, cityLabel: string) {
+    const response = await fetch(
+      `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,apparent_temperature,weather_code&timezone=auto`,
+    )
+    const data = await response.json()
+    const snapshot: WeatherSnapshot = {
+      temperature: data.current?.temperature_2m ?? null,
+      apparentTemperature: data.current?.apparent_temperature ?? null,
+      weatherCode: data.current?.weather_code ?? null,
+      fetchedAt: new Date().toISOString(),
+      cityLabel,
     }
+    setEntry((current) => ({ ...current, weather: snapshot }))
+    setStatus(cityLabel === HAIFA_FALLBACK.cityLabel ? `Weather updated using ${cityLabel}.` : 'Weather updated from your location.')
+  }
 
+  async function fetchWeather() {
     setWeatherLoading(true)
     setStatus('')
+
+    const fallback = async () => {
+      try {
+        await loadWeatherForCoords(HAIFA_FALLBACK.latitude, HAIFA_FALLBACK.longitude, HAIFA_FALLBACK.cityLabel)
+      } catch {
+        setStatus('Could not fetch weather right now.')
+      } finally {
+        setWeatherLoading(false)
+      }
+    }
+
+    if (!navigator.geolocation) {
+      await fallback()
+      return
+    }
 
     navigator.geolocation.getCurrentPosition(
       async ({ coords }) => {
         try {
-          const response = await fetch(
-            `https://api.open-meteo.com/v1/forecast?latitude=${coords.latitude}&longitude=${coords.longitude}&current=temperature_2m,apparent_temperature,weather_code&timezone=auto`,
-          )
-          const data = await response.json()
-          const snapshot: WeatherSnapshot = {
-            temperature: data.current?.temperature_2m ?? null,
-            apparentTemperature: data.current?.apparent_temperature ?? null,
-            weatherCode: data.current?.weather_code ?? null,
-            fetchedAt: new Date().toISOString(),
-            cityLabel: settings.cityLabel || undefined,
-          }
-          setEntry((current) => ({ ...current, weather: snapshot }))
-          setStatus('Weather updated for today.')
+          await loadWeatherForCoords(coords.latitude, coords.longitude, 'Your location')
         } catch {
-          setStatus('Could not fetch weather right now.')
-        } finally {
-          setWeatherLoading(false)
+          await fallback()
+          return
         }
-      },
-      () => {
-        setStatus('Location permission was denied, so weather was skipped.')
         setWeatherLoading(false)
+      },
+      async () => {
+        await fallback()
       },
       { enableHighAccuracy: false, timeout: 12000 },
     )
   }
 
+  useEffect(() => {
+    if (autoWeatherDateRef.current === entry.date || entry.weather) return
+    autoWeatherDateRef.current = entry.date
+    void fetchWeather()
+  }, [entry.date, entry.weather])
+
   function updateEntry<K extends keyof Entry>(key: K, value: Entry[K]) {
     setEntry((current) => ({ ...current, [key]: value }))
   }
 
-  async function saveToday() {
-    const nextEntries = [entry, ...entries.filter((item) => item.date !== entry.date)].sort((a, b) =>
-      b.date.localeCompare(a.date),
-    )
-    setEntries(nextEntries)
-    try {
+  async function persistEntries(nextEntries: Entry[]) {
+    if (storageMode === 'pi') {
       await fetch(`${API_BASE}/api/entries`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(nextEntries),
       })
-      setStatus('Saved on the Raspberry Pi.')
+      return
+    }
+    saveLocalEntries(nextEntries)
+  }
+
+  async function saveToday() {
+    const entryToSave = { ...entry, id: entry.date }
+    const nextEntries = sortEntries([entryToSave, ...entries.filter((item) => item.date !== entry.date)])
+    setEntries(nextEntries)
+    setEntry(entryToSave)
+    try {
+      await persistEntries(nextEntries)
+      setStatus(storageMode === 'pi' ? 'Saved on the Raspberry Pi.' : 'Saved in this browser.')
     } catch {
-      setStatus('Could not save to the Raspberry Pi.')
+      setStatus(storageMode === 'pi' ? 'Could not save to the Raspberry Pi.' : 'Could not save in this browser.')
     }
   }
 
@@ -239,8 +329,8 @@ export default function App() {
           <p className="eyebrow">Daily smell tracker</p>
           <h1>Track how your sense of smell changes, day by day.</h1>
           <p className="hero-copy">
-            A calm daily check-in with simple ratings, optional notes, and automatic weather saved locally on your
-            device.
+            A calm daily check-in with a clearer smell scale, automatic weather, and a simple record you can keep
+            consistent over time.
           </p>
         </div>
         <div className="hero-actions">
@@ -267,7 +357,7 @@ export default function App() {
           <strong>{overview.confidenceAvg ? overview.confidenceAvg.toFixed(1) : '—'}</strong>
         </article>
         <article className="metric-card">
-          <span>Low-smell days this week</span>
+          <span>Very low-smell days</span>
           <strong>{overview.lowDays}</strong>
         </article>
       </section>
@@ -288,16 +378,32 @@ export default function App() {
           </div>
 
           <div className="field-grid sliders">
-            <label>
-              <span>Overall smell strength</span>
-              <b>{entry.smellScore}/10</b>
+            <label className="smell-scale-card full-width">
+              <span>Smelling capability</span>
+              <b>
+                Level {entry.smellScore} · {getSmellLevel(entry.smellScore).short}
+              </b>
+              <p className="scale-description">{getSmellLevel(entry.smellScore).description}</p>
               <input
                 type="range"
                 min="1"
-                max="10"
+                max={String(smellScale.length)}
                 value={entry.smellScore}
                 onChange={(e) => updateEntry('smellScore', Number(e.target.value))}
               />
+              <div className="scale-markers">
+                {smellScale.map((level) => (
+                  <button
+                    key={level.value}
+                    type="button"
+                    className={entry.smellScore === level.value ? 'scale-chip active' : 'scale-chip'}
+                    onClick={() => updateEntry('smellScore', level.value)}
+                  >
+                    <strong>{level.value}</strong>
+                    <span>{level.short}</span>
+                  </button>
+                ))}
+              </div>
             </label>
             <label>
               <span>How confident are you in today’s rating?</span>
@@ -322,28 +428,6 @@ export default function App() {
                 onChange={(e) => updateEntry('sleepHours', Number(e.target.value))}
               />
             </label>
-            <label>
-              <span>Stress level</span>
-              <b>{entry.stress}/10</b>
-              <input
-                type="range"
-                min="1"
-                max="10"
-                value={entry.stress}
-                onChange={(e) => updateEntry('stress', Number(e.target.value))}
-              />
-            </label>
-            <label>
-              <span>Energy level</span>
-              <b>{entry.energy}/10</b>
-              <input
-                type="range"
-                min="1"
-                max="10"
-                value={entry.energy}
-                onChange={(e) => updateEntry('energy', Number(e.target.value))}
-              />
-            </label>
           </div>
 
           <div className="panel-subsection">
@@ -357,11 +441,11 @@ export default function App() {
               {Object.entries(entry.notableScents).map(([key, value]) => (
                 <label key={key}>
                   <span>{key.charAt(0).toUpperCase() + key.slice(1)}</span>
-                  <b>{value}/10</b>
+                  <b>{value}/7</b>
                   <input
                     type="range"
                     min="1"
-                    max="10"
+                    max={String(smellScale.length)}
                     value={value}
                     onChange={(e) =>
                       setEntry((current) => ({
@@ -385,15 +469,15 @@ export default function App() {
               {(
                 [
                   ['exercised', 'Exercised'],
-                  ['worked', 'Worked'],
                   ['studied', 'Studied'],
                   ['congested', 'Congested'],
+                  ['nasalSteroids', 'Took nasal steroids'],
                 ] as const
               ).map(([key, label]) => (
                 <div className="pill-group" key={key}>
                   <span>{label}</span>
                   <div className="toggle-row">
-                    {(['yes', 'no', 'unsure'] as YesNo[]).map((option) => (
+                    {(['yes', 'no'] as YesNo[]).map((option) => (
                       <button
                         key={option}
                         type="button"
@@ -421,29 +505,9 @@ export default function App() {
                 <h3>Weather snapshot</h3>
               </div>
               <button className="secondary-button" onClick={fetchWeather} disabled={weatherLoading}>
-                {weatherLoading ? 'Getting weather…' : 'Use my location'}
+                {weatherLoading ? 'Refreshing weather…' : 'Refresh weather'}
               </button>
             </div>
-
-            <label className="text-field">
-              <span>City label (optional)</span>
-              <input
-                type="text"
-                placeholder="e.g. Tel Aviv"
-                value={settings.cityLabel}
-                onChange={async (e) => {
-                  const next = { cityLabel: e.target.value }
-                  setSettings(next)
-                  try {
-                    await fetch(`${API_BASE}/api/settings`, {
-                      method: 'PUT',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify(next),
-                    })
-                  } catch {}
-                }}
-              />
-            </label>
 
             <div className="weather-box">
               {entry.weather ? (
@@ -463,12 +527,12 @@ export default function App() {
                     </strong>
                   </div>
                   <div>
-                    <span>Label</span>
-                    <strong>{entry.weather.cityLabel || 'Current location'}</strong>
+                    <span>Source</span>
+                    <strong>{entry.weather.cityLabel || settings.cityLabel}</strong>
                   </div>
                 </>
               ) : (
-                <p>No weather added yet for this entry.</p>
+                <p>Weather will be added automatically from your location, with Haifa as fallback.</p>
               )}
             </div>
           </div>
@@ -477,7 +541,7 @@ export default function App() {
             <span>Notes</span>
             <textarea
               rows={5}
-              placeholder="Anything notable today? New scent, illness, medication, stress, exercise, etc."
+              placeholder="Anything notable today? New scent, illness, medication, exercise, food, or recovery details."
               value={entry.notes}
               onChange={(e) => updateEntry('notes', e.target.value)}
             />
@@ -505,7 +569,7 @@ export default function App() {
                   <g key={point.label}>
                     <circle cx={point.x} cy={point.y} r="1.8" className="chart-dot" />
                     <title>
-                      {point.label}: {point.value}/10
+                      {point.label}: {point.value}/7
                     </title>
                   </g>
                 ))}
@@ -515,6 +579,11 @@ export default function App() {
             )}
           </div>
 
+          <div className="storage-note">
+            <span>Storage</span>
+            <strong>{storageMode === 'pi' ? 'Raspberry Pi' : 'Browser backup mode'}</strong>
+          </div>
+
           <div className="history-list">
             {entries.length ? (
               entries.map((item) => (
@@ -522,12 +591,14 @@ export default function App() {
                   <div>
                     <strong>{item.date}</strong>
                     <span>
-                      {item.weather ? `${weatherLabel(item.weather.weatherCode)} · ${item.weather.temperature ?? '—'}°C` : 'No weather'}
+                      {item.weather
+                        ? `${weatherLabel(item.weather.weatherCode)} · ${item.weather.temperature ?? '—'}°C`
+                        : 'No weather'}
                     </span>
                   </div>
                   <div className="history-score">
                     <span>Smell</span>
-                    <strong>{item.smellScore}/10</strong>
+                    <strong>{item.smellScore}/7</strong>
                   </div>
                 </button>
               ))

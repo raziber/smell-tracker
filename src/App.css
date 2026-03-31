@@ -48,7 +48,8 @@ label span {
 .primary-button,
 .secondary-button,
 .pill,
-.history-item {
+.history-item,
+.scale-chip {
   transition: 160ms ease;
 }
 
@@ -79,7 +80,8 @@ label span {
 
 .secondary-button:hover,
 .history-item:hover,
-.pill:hover {
+.pill:hover,
+.scale-chip:hover {
   border-color: var(--accent);
 }
 
@@ -144,9 +146,49 @@ label span {
   background: var(--surface);
 }
 
+.full-width {
+  grid-column: 1 / -1;
+}
+
+.smell-scale-card {
+  gap: 14px;
+}
+
+.scale-description {
+  margin: 0;
+  color: var(--text);
+}
+
+.scale-markers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 8px;
+}
+
+.scale-chip {
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 10px;
+  text-align: left;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.scale-chip strong,
+.scale-chip span {
+  display: block;
+}
+
+.scale-chip.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
 .sliders b,
 .weather-box strong,
-.history-score strong {
+.history-score strong,
+.storage-note strong {
   color: var(--heading);
 }
 
@@ -156,7 +198,6 @@ input[type='range'] {
 }
 
 .date-input,
-.text-field input,
 .text-field textarea {
   border: 1px solid var(--border);
   border-radius: 14px;
@@ -266,6 +307,17 @@ input[type='range'] {
   fill: var(--accent);
 }
 
+.storage-note {
+  margin-top: 18px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--surface);
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
 .history-list {
   margin-top: 18px;
   display: flex;
@@ -319,11 +371,13 @@ input[type='range'] {
   }
 
   .hero-actions,
-  .panel-header {
+  .panel-header,
+  .storage-note {
     align-items: stretch;
   }
 
-  .panel-header {
+  .panel-header,
+  .storage-note {
     flex-direction: column;
   }
 }
